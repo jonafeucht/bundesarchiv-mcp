@@ -63,7 +63,7 @@ jobs:
             --s3-force-path-style=true
             --s3-sign-accept-encoding=false
           )
-          SOURCE=":s3:$BUCKET_NAME/mcp-data/"
+          SOURCE=":s3:$BUCKET_NAME/election-integrity/"
 
           if ! rclone sync \
             "${S3_FLAGS[@]}" \
