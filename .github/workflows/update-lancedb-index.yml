@@ -41,8 +41,6 @@ jobs:
 
       - name: Fetch Files from RustFS API
         env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_ENDPOINT_URL_RAW: ${{ secrets.AWS_ENDPOINT_URL }}
           AWS_DEFAULT_REGION: us-east-1
           BUCKET_NAME: mcp-data
@@ -55,37 +53,28 @@ jobs:
           ENDPOINT="${ENDPOINT%/}"
 
           : "${ENDPOINT:?AWS_ENDPOINT_URL secret is empty}"
-          : "${AWS_ACCESS_KEY_ID:?AWS_ACCESS_KEY_ID secret is empty}"
-          : "${AWS_SECRET_ACCESS_KEY:?AWS_SECRET_ACCESS_KEY secret is empty}"
-
-          echo "Endpoint host: ${ENDPOINT#*://}"
-          echo "Bucket: [$BUCKET_NAME]  Prefix: [$PREFIX]"
 
           aws configure set default.s3.addressing_style path
-          AWS_S3=(aws --endpoint-url "$ENDPOINT")
+          AWS_S3=(aws --no-sign-request --endpoint-url "$ENDPOINT")
 
-          echo "Buckets visible to these credentials:"
-          "${AWS_S3[@]}" s3api list-buckets --query 'Buckets[].Name' --output text \
-            || echo "(list-buckets not permitted, continuing)"
-
-          if ! "${AWS_S3[@]}" s3api head-bucket --bucket "$BUCKET_NAME"; then
-            echo "ERROR: bucket '$BUCKET_NAME' not reachable at $ENDPOINT." >&2
-            echo "Check that AWS_ENDPOINT_URL is the S3 API endpoint (not the console)" >&2
-            echo "and that the credentials belong to the user/tenant that owns the bucket." >&2
+          if ! FIRST_KEY="$("${AWS_S3[@]}" s3api list-objects-v2 \
+            --bucket "$BUCKET_NAME" --prefix "$PREFIX" --max-keys 1 \
+            --query 'Contents[0].Key' --output text 2>/dev/null)"; then
+            echo "ERROR: Public RustFS listing failed. Check endpoint and public list access." >&2
             exit 1
           fi
 
-          FIRST_KEY="$("${AWS_S3[@]}" s3api list-objects-v2 \
-            --bucket "$BUCKET_NAME" --prefix "$PREFIX" --max-keys 1 \
-            --query 'Contents[0].Key' --output text)"
-
           if [ -z "$FIRST_KEY" ] || [ "$FIRST_KEY" = "None" ]; then
-            echo "ERROR: no objects under s3://$BUCKET_NAME/$PREFIX" >&2
+            echo "ERROR: No objects were found in the configured public RustFS source." >&2
             exit 1
           fi
 
           mkdir -p mcp_data_files
-          "${AWS_S3[@]}" s3 sync "s3://$BUCKET_NAME/$PREFIX" ./mcp_data_files
+          if ! "${AWS_S3[@]}" s3 sync "s3://$BUCKET_NAME/$PREFIX" ./mcp_data_files \
+            >/dev/null 2>&1; then
+            echo "ERROR: Public RustFS download failed. Check endpoint and public read/list access." >&2
+            exit 1
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@v5
