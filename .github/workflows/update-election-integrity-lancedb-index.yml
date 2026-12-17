@@ -66,7 +66,7 @@ jobs:
             --s3-endpoint "$AWS_ENDPOINT_URL" \
             --s3-force-path-style=true \
             --s3-sign-accept-encoding=false \
-            ":s3:$BUCKET_NAME/election-integrity/" ./election_integrity_files
+            ":s3:$BUCKET_NAME/mcp-data/" ./election_integrity_files
 
       - name: Set up Python
         uses: actions/setup-python@v5
