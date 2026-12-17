@@ -61,6 +61,13 @@ jobs:
           pip install awscli
           aws configure set default.region us-east-1
           aws configure set default.s3.addressing_style path
+          OBJECT_COUNT=$(aws --endpoint-url "$AWS_ENDPOINT_URL" s3api list-objects-v2 \
+            --bucket "$BUCKET_NAME" --prefix "indochina/" --max-keys 1 \
+            --query 'KeyCount' --output text)
+          if [ "$OBJECT_COUNT" = "0" ]; then
+            echo "No objects found at s3://$BUCKET_NAME/indochina/. Check the RustFS prefix." >&2
+            exit 1
+          fi
           aws --endpoint-url "$AWS_ENDPOINT_URL" s3 sync "s3://$BUCKET_NAME/indochina/" ./indochina_files
 
       - name: Set up Python

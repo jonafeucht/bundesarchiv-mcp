@@ -59,14 +59,28 @@ jobs:
           mkdir -p election_integrity_files
           curl https://rclone.org/install.sh | sudo bash
 
+          S3_FLAGS=(
+            --s3-provider Minio
+            --s3-access-key-id "$AWS_ACCESS_KEY_ID"
+            --s3-secret-access-key "$AWS_SECRET_ACCESS_KEY"
+            --s3-endpoint "$AWS_ENDPOINT_URL"
+            --s3-force-path-style=true
+            --s3-sign-accept-encoding=false
+          )
+          BUCKET_ROOT=":s3:$BUCKET_NAME/"
+          SOURCE=":s3:$BUCKET_NAME/mcp-data/"
+
+          echo "Checking RustFS bucket listing and mcp-data/ prefix..."
+          if ! rclone lsf --dirs-only "${S3_FLAGS[@]}" "$BUCKET_ROOT" \
+            | grep -Fxq 'mcp-data/'; then
+            echo "mcp-data/ was not visible in the bucket-root listing; checking the configured prefix directly."
+            echo "Root prefix names visible to this key (if permitted):"
+            rclone lsf --dirs-only "${S3_FLAGS[@]}" "$BUCKET_ROOT" || true
+          fi
+
           rclone sync \
-            --s3-provider Minio \
-            --s3-access-key-id "$AWS_ACCESS_KEY_ID" \
-            --s3-secret-access-key "$AWS_SECRET_ACCESS_KEY" \
-            --s3-endpoint "$AWS_ENDPOINT_URL" \
-            --s3-force-path-style=true \
-            --s3-sign-accept-encoding=false \
-            ":s3:$BUCKET_NAME/mcp-data/" ./election_integrity_files
+            "${S3_FLAGS[@]}" \
+            "$SOURCE" ./election_integrity_files
 
       - name: Set up Python
         uses: actions/setup-python@v5
