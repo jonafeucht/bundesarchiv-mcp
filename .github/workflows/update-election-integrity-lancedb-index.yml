@@ -13,6 +13,8 @@ jobs:
       contents: write
 
     steps:
+      - uses: actions/checkout@v4
+
       - name: Fetch Election Integrity Index from Latest Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -58,7 +60,6 @@ jobs:
           curl https://rclone.org/install.sh | sudo bash
 
           rclone sync \
-            --type s3 \
             --s3-provider Minio \
             --s3-access-key-id "$AWS_ACCESS_KEY_ID" \
             --s3-secret-access-key "$AWS_SECRET_ACCESS_KEY" \

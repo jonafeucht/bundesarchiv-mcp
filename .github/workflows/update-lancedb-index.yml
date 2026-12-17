@@ -13,6 +13,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+
       - name: Fetch Index from Latest Release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -61,6 +63,8 @@ jobs:
         run: |
           mkdir -p mcp_data_files
           pip install awscli
+          aws configure set default.region us-east-1
+          aws configure set default.s3.addressing_style path
           aws --endpoint-url "$AWS_ENDPOINT_URL" s3 sync "s3://$BUCKET_NAME/mcp-data/" ./mcp_data_files
 
       - name: Set up Python
