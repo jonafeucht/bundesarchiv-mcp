@@ -47,7 +47,7 @@ jobs:
             echo "Extracted Election Integrity index."
           fi
 
-      - name: Fetch Files from RustFS API
+      - name: Fetch Files from RustFS
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
@@ -55,8 +55,17 @@ jobs:
           BUCKET_NAME: ${{ secrets.AWS_BUCKET_NAME }}
         run: |
           mkdir -p election_integrity_files
-          pip install awscli
-          aws --endpoint-url "$AWS_ENDPOINT_URL" s3 sync "s3://$BUCKET_NAME/election-integrity/" ./election_integrity_files
+          curl https://rclone.org/install.sh | sudo bash
+
+          rclone sync \
+            --type s3 \
+            --s3-provider Minio \
+            --s3-access-key-id "$AWS_ACCESS_KEY_ID" \
+            --s3-secret-access-key "$AWS_SECRET_ACCESS_KEY" \
+            --s3-endpoint "$AWS_ENDPOINT_URL" \
+            --s3-force-path-style=true \
+            --s3-sign-accept-encoding=false \
+            ":s3:$BUCKET_NAME/election-integrity/" ./election_integrity_files
 
       - name: Set up Python
         uses: actions/setup-python@v5
