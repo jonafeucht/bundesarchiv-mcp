@@ -21,64 +21,76 @@ jobs:
         run: |
           mkdir -p mcp-server/lancedb_index
 
-          PAGE=1
           FOUND=false
-          while [ "$FOUND" = "false" ]; do
-            TAGS=$(gh release list --limit 20 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[].tagName' 2>/dev/null || echo "")
-            if [ -z "$TAGS" ]; then
-              echo "No more releases to check."
+          for TAG in $(gh release list --limit 20 --exclude-drafts --exclude-pre-releases \
+                         --json tagName --jq '.[].tagName'); do
+            echo "Checking release $TAG for index asset..."
+            if gh release download "$TAG" --pattern "lancedb_index.tar.gz" --dir mcp-server/ 2>/dev/null; then
+              echo "Found index in release $TAG."
+              FOUND=true
               break
             fi
-
-            while IFS= read -r TAG; do
-              echo "Checking release $TAG for index asset..."
-              if gh release download "$TAG" --pattern "lancedb_index.tar.gz" --dir mcp-server/ 2>/dev/null; then
-                echo "Found index in release $TAG."
-                FOUND=true
-                break
-              fi
-            done <<EOF
-          $TAGS
-          EOF
-
-            [ "$FOUND" = "true" ] && break
-            PAGE=$((PAGE + 1))
-            echo "No index found in these releases, stopping search."
-            break
           done
 
-          if [ -f mcp-server/lancedb_index.tar.gz ]; then
+          if [ "$FOUND" = "true" ] && [ -f mcp-server/lancedb_index.tar.gz ]; then
             tar -xzf mcp-server/lancedb_index.tar.gz -C mcp-server/
             rm mcp-server/lancedb_index.tar.gz
           else
-            echo "No index asset found in any release, proceeding with fresh index."
+            echo "No index asset found in recent releases, proceeding with fresh index."
           fi
 
       - name: Fetch Files from RustFS API
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_ENDPOINT_URL: ${{ secrets.AWS_ENDPOINT_URL }}
-          BUCKET_NAME: ${{ secrets.AWS_BUCKET_NAME }}
+          AWS_ENDPOINT_URL_RAW: ${{ secrets.AWS_ENDPOINT_URL }}
+          AWS_DEFAULT_REGION: us-east-1
+          BUCKET_NAME: mcp-data
+          PREFIX: mcp-data/
         run: |
-          mkdir -p mcp_data_files
-          pip install awscli
-          aws configure set default.region us-east-1
+          set -euo pipefail
+
+          # Strip whitespace/newlines and any trailing slash from the endpoint
+          ENDPOINT="$(printf '%s' "$AWS_ENDPOINT_URL_RAW" | tr -d '[:space:]')"
+          ENDPOINT="${ENDPOINT%/}"
+
+          : "${ENDPOINT:?AWS_ENDPOINT_URL secret is empty}"
+          : "${AWS_ACCESS_KEY_ID:?AWS_ACCESS_KEY_ID secret is empty}"
+          : "${AWS_SECRET_ACCESS_KEY:?AWS_SECRET_ACCESS_KEY secret is empty}"
+
+          echo "Endpoint host: ${ENDPOINT#*://}"
+          echo "Bucket: [$BUCKET_NAME]  Prefix: [$PREFIX]"
+
           aws configure set default.s3.addressing_style path
-          OBJECT_COUNT=$(aws --endpoint-url "$AWS_ENDPOINT_URL" s3api list-objects-v2 \
-            --bucket "$BUCKET_NAME" --prefix "mcp-data/" --max-keys 1 \
-            --query 'KeyCount' --output text)
-          if [ "$OBJECT_COUNT" = "0" ]; then
-            echo "No objects found at s3://$BUCKET_NAME/mcp-data/. Check the RustFS prefix." >&2
+          AWS_S3=(aws --endpoint-url "$ENDPOINT")
+
+          echo "Buckets visible to these credentials:"
+          "${AWS_S3[@]}" s3api list-buckets --query 'Buckets[].Name' --output text \
+            || echo "(list-buckets not permitted, continuing)"
+
+          if ! "${AWS_S3[@]}" s3api head-bucket --bucket "$BUCKET_NAME"; then
+            echo "ERROR: bucket '$BUCKET_NAME' not reachable at $ENDPOINT." >&2
+            echo "Check that AWS_ENDPOINT_URL is the S3 API endpoint (not the console)" >&2
+            echo "and that the credentials belong to the user/tenant that owns the bucket." >&2
             exit 1
           fi
-          aws --endpoint-url "$AWS_ENDPOINT_URL" s3 sync "s3://$BUCKET_NAME/mcp-data/" ./mcp_data_files
+
+          FIRST_KEY="$("${AWS_S3[@]}" s3api list-objects-v2 \
+            --bucket "$BUCKET_NAME" --prefix "$PREFIX" --max-keys 1 \
+            --query 'Contents[0].Key' --output text)"
+
+          if [ -z "$FIRST_KEY" ] || [ "$FIRST_KEY" = "None" ]; then
+            echo "ERROR: no objects under s3://$BUCKET_NAME/$PREFIX" >&2
+            exit 1
+          fi
+
+          mkdir -p mcp_data_files
+          "${AWS_S3[@]}" s3 sync "s3://$BUCKET_NAME/$PREFIX" ./mcp_data_files
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: "pip"
 
       - name: Install dependencies
         run: |
@@ -95,17 +107,17 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           tar -czf lancedb_index.tar.gz -C mcp-server lancedb_index
 
-          LATEST_TAG=$(gh release list --limit 1 --exclude-drafts --exclude-pre-releases | awk -F'\t' '{print $3}')
+          LATEST_TAG="$(gh release list --limit 1 --exclude-drafts --exclude-pre-releases \
+                          --json tagName --jq '.[0].tagName // empty')"
           if [ -z "$LATEST_TAG" ]; then
             echo "ERROR: No release found to upload index to." >&2
             exit 1
           fi
 
-          CURRENT_DATE=$(date +'%Y-%m-%d')
-          NEW_TITLE="LanceDB Index Update ($CURRENT_DATE)"
-
+          NEW_TITLE="LanceDB Index Update ($(date +'%Y-%m-%d'))"
           echo "Updating release title to: $NEW_TITLE"
           gh release edit "$LATEST_TAG" --title "$NEW_TITLE"
 
